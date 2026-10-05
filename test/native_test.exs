@@ -227,6 +227,70 @@ defmodule ExMoQ.NativeTest do
     :ok = Native.close_session(pub_session)
   end
 
+  test "`cache_duration_ms` expires non-latest groups older than the cap", %{
+    broadcast: broadcast,
+    relay: relay
+  } do
+    {:ok, pub_session} = Native.create_session(relay.url, self(), relay.disable_tls_verify?, 100)
+    {:ok, sub_session} = Native.create_session(relay.url, self(), relay.disable_tls_verify?)
+    assert_receive :moq_connected, 10_000
+    assert_receive :moq_connected, 10_000
+
+    {:ok, producer} = Native.create_broadcast_producer(pub_session, broadcast)
+    {:ok, consumer} = Native.create_broadcast_consumer(sub_session, broadcast, self())
+    assert_receive {:moq_broadcast_ready, ^broadcast}, 10_000
+
+    track_format = h264_format()
+    :ok = Native.add_track(producer, @track, track_format, 60, :legacy, 0)
+    await_renditions(broadcast, &(&1 == %{@track => track_format}))
+
+    frames_per_group = 5
+
+    publish_group = fn group ->
+      for frame <- 0..(frames_per_group - 1) do
+        timestamp_ns = (group * frames_per_group + frame) * 40_000_000
+        :ok = Native.send_frame(producer, @track, timestamp_ns, frame == 0, "g#{group}f#{frame}")
+      end
+    end
+
+    Enum.each(0..7, publish_group)
+    # Well past the 100 ms cap, so groups 1-7 are gone by the time a late subscriber asks.
+    Process.sleep(1_000)
+    publish_group.(8)
+
+    token = 1
+
+    :ok =
+      Native.subscribe_track(consumer, @track, token, %ExMoQ.Subscription{
+        group_start: 0,
+        latency_ns: 10_000_000_000
+      })
+
+    publish_group.(9)
+    publish_group.(10)
+
+    # The latest group is never expired; earlier ones are cut once they fall behind the cap.
+    latest = for frame <- 0..(frames_per_group - 1), do: "g10f#{frame}"
+    received = receive_frames(token, List.last(latest), [])
+
+    assert Enum.take(received, -length(latest)) == latest
+    refute Enum.any?(received, &String.match?(&1, ~r/^g[1-7]f/))
+
+    :ok = Native.close_broadcast_consumer(consumer)
+    :ok = Native.close_broadcast_producer(producer)
+    :ok = Native.close_session(sub_session)
+    :ok = Native.close_session(pub_session)
+  end
+
+  # Collects frame payloads for `token` in arrival order up to and including `last`.
+  defp receive_frames(token, last, acc) do
+    assert_receive {:moq_frame, ^token, payload, _timestamp, _keyframe?}, 10_000
+
+    if payload == last,
+      do: Enum.reverse([payload | acc]),
+      else: receive_frames(token, last, [payload | acc])
+  end
+
   # Receives :moq_catalog snapshots in arrival order until one satisfies
   # `matcher`, returning it. Intermediate snapshots are consumed on the way.
   defp await_renditions(broadcast, matcher) do

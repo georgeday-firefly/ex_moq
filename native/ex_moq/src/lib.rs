@@ -88,10 +88,12 @@ fn create_session(
     url: &str,
     pid: LocalPid,
     disable_tls_verify: bool,
+    cache_duration_ms: Option<u64>,
 ) -> NifResult<(Atom, ResourceArc<SessionResource>)> {
     let url = Url::parse(url).map_err(|e| nif_error!("invalid url: {e}"))?;
+    let cache_duration = cache_duration_ms.map(Duration::from_millis);
 
-    let session = session::create(url, pid, disable_tls_verify);
+    let session = session::create(url, pid, disable_tls_verify, cache_duration);
     Ok((ok(), ResourceArc::new(SessionResource(session))))
 }
 

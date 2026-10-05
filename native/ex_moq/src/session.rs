@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use hang::moq_net::{self, origin};
 
 use moq_native::ClientConfig;
@@ -25,8 +27,17 @@ impl Drop for Handle {
     }
 }
 
-pub(crate) fn create(url: Url, pid: LocalPid, disable_tls_verify: bool) -> Handle {
-    let publish = moq_net::Origin::random().produce();
+pub(crate) fn create(
+    url: Url,
+    pid: LocalPid,
+    disable_tls_verify: bool,
+    cache_duration: Option<Duration>,
+) -> Handle {
+    let mut publish_info = origin::Info::new(moq_net::Origin::random());
+    if let Some(cache_duration) = cache_duration {
+        publish_info = publish_info.with_cache_duration(cache_duration);
+    }
+    let publish = publish_info.produce();
     let subscribe = moq_net::Origin::random().produce();
 
     let publish_consumer = publish.consume();

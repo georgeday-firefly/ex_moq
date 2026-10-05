@@ -40,10 +40,13 @@ defmodule ExMoQ.Native do
         if establishing the connection fails, e.g. due to timeout
     * `{:moq_disconnected, reason :: String.t()}`
         if the session terminates unexpectedly
+
+  `cache_duration_ms` caps how long published groups other than each track's latest
+  are kept for late subscribers. `nil` (the default) leaves the cache unbounded.
   """
-  @spec create_session(String.t(), pid(), boolean()) ::
+  @spec create_session(String.t(), pid(), boolean(), non_neg_integer() | nil) ::
           {:ok, session()} | {:error, reason :: String.t()}
-  def create_session(_url, _pid, _disable_tls_verify?),
+  def create_session(_url, _pid, _disable_tls_verify?, _cache_duration_ms \\ nil),
     do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
